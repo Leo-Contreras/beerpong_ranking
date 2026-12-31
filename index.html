@@ -78,9 +78,9 @@ const K=32,BONUS=.05;
 /* ====== PEGA AQUÍ TUS DATOS DE SUPABASE (Project Settings > API) ====== */
 const SB_URL="https://dgekzxbjhkdoyulkhmbx.supabase.co",SB_KEY="sb_publishable_xXhL4MPVDmp00XirLq6dpg_uhjdFHwC";
 function sbDb(){
-  const H={apikey:SB_KEY,"Content-Type":"application/json"},ps=[];
+  const B=(()=>{try{return new URL(SB_URL.trim()).origin}catch(e){return SB_URL}})(),H={apikey:SB_KEY.trim(),"Content-Type":"application/json"},ps=[];
   if(SB_KEY.startsWith("eyJ"))H.Authorization="Bearer "+SB_KEY;
-  const U=t=>SB_URL.replace(/\/$/,"")+"/rest/v1/"+t,poll=()=>ps.forEach(f=>f());
+  const U=t=>B+"/rest/v1/"+t,poll=()=>ps.forEach(f=>f());
   setInterval(()=>{if(!document.hidden)poll()},8000);
   const rpc=async(f,a)=>{
     let k=null;try{k=localStorage.getItem("bpk")}catch(e){}
@@ -118,15 +118,64 @@ function calc(){
   return names.map(n=>({n,r:R[n],...S[n]})).sort((a,b)=>b.r-a.r);
 }
 
+const MIN_MW=2; /* victorias juntos mínimas para poder ser "Mochilazo" */
+function stats(){
+  const names=[...P.map(p=>p[0]),...extra.map(e=>e.name)],S={},D={};
+  names.forEach(n=>S[n]={n,g:0,cups:0,mate:{},foe:{}});
+  const bump=(o,k,f)=>{(o[k]=o[k]||{w:0,l:0})[f]++};
+  [...matches].sort((a,b)=>a.t-b.t).forEach(m=>{
+    const W=ar(m.w),L=ar(m.l);
+    if(!W.length||W.length!==L.length||[...W,...L].some(x=>!(x in S))||new Set([...W,...L]).size<W.length*2)return;
+    const c=Math.min(10,Math.max(1,+m.c||1));
+    W.forEach(x=>{S[x].g++;S[x].cups+=10;W.filter(y=>y!==x).forEach(y=>bump(S[x].mate,y,"w"));L.forEach(o=>bump(S[x].foe,o,"w"))});
+    L.forEach(x=>{S[x].g++;S[x].cups+=10-c;L.filter(y=>y!==x).forEach(y=>bump(S[x].mate,y,"l"));W.forEach(o=>bump(S[x].foe,o,"l"))});
+    if(W.length===2){bump(D,[...W].sort().join(" y "),"w");bump(D,[...L].sort().join(" y "),"l")}
+  });
+  const list=Object.values(S).map(s=>{
+    const mates=Object.entries(s.mate),foes=Object.entries(s.foe);
+    const best=mates.filter(([,v])=>v.w>0).sort((a,b)=>b[1].w-a[1].w||a[1].l-b[1].l)[0];
+    const nem=foes.filter(([,v])=>v.l>0).sort((a,b)=>b[1].l-a[1].l||a[1].w-b[1].w)[0];
+    const mo=mates.filter(([y,v])=>v.w>=MIN_MW&&v.w>v.l&&s.foe[y]&&s.foe[y].l>s.foe[y].w)
+      .sort((a,b)=>(s.foe[b[0]].l-s.foe[b[0]].w)-(s.foe[a[0]].l-s.foe[a[0]].w))[0];
+    return{...s,best,nem,mo:mo&&mo[0]};
+  });
+  const duos=Object.entries(D).map(([k,v])=>({k,...v,g:v.w+v.l}))
+    .sort((a,b)=>b.w-a.w||(b.w/b.g)-(a.w/a.g)||a.l-b.l);
+  return{list,duos};
+}
+function statsView(){
+  const {list,duos}=stats(),act=list.filter(s=>s.g>0);
+  if(!act.length)return `<div class="card"><p class="note">Aún no hay partidos para sacar estadísticas.</p></div>`;
+  const bd=duos.find(d=>d.w>0),rey=[...act].sort((a,b)=>b.cups-a.cups)[0];
+  let nm=null;act.forEach(s=>{if(s.nem&&(!nm||s.nem[1].l>nm.l))nm={a:s.n,b:s.nem[0],l:s.nem[1].l,w:s.nem[1].w}});
+  const hl=(ic,t,v,sub)=>`<div class="card" style="text-align:center;margin:0"><div style="font-size:26px">${ic}</div><div class="note" style="margin:0">${t}</div><div style="font:800 20px Impact,system-ui;margin:4px 0">${v}</div><div class="note" style="margin:0">${sub}</div></div>`;
+  const rec=(v)=>v?`<span class="note">(${v.w}V–${v.l}D)</span>`:"";
+  const moN=act.filter(s=>s.mo).length;
+  return `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:14px">
+    ${hl("🤝","Mejor dúo",bd?bd.k.split(" y ").map(esc).join(" y "):"—",bd?"Récord juntos: "+bd.w+"V–"+bd.l+"D":"Aún sin dúos")}
+    ${hl("🍺","Más vasos tirados",esc(rey.n),rey.cups+" vasos en "+rey.g+" partidos")}
+    ${hl("😈","Mayor némesis",nm?esc(nm.a)+" ← "+esc(nm.b):"—",nm?esc(nm.a)+" ha perdido "+nm.l+" veces contra "+esc(nm.b):"Aún sin derrotas")}
+    ${hl("🎒","Mochilazos",moN+(moN==1?" jugador":" jugadores"),"Ganan juntos pero pierden de rivales")}
+  </div>
+  <div class="card tw"><b>Por jugador</b><table style="margin-top:6px"><tr><th>Jugador</th><th>Vasos</th><th>Mejor dúo</th><th>Némesis</th><th>Etiquetas</th></tr>
+  ${[...act].sort((a,b)=>b.cups-a.cups).map(s=>`<tr><td><b>${esc(s.n)}</b></td><td class="elo">${s.cups}</td>
+    <td>${s.best?esc(s.best[0])+" "+rec(s.best[1]):"—"}</td>
+    <td>${s.nem?esc(s.nem[0])+" <span class=\"note\">(perdió "+s.nem[1].l+", ganó "+s.nem[1].w+")</span>":"—"}</td>
+    <td>${s.mo?`<span class="chip" style="background:#f59e0b">🎒 Mochilazo con ${esc(s.mo)}</span>`:""}</td></tr>`).join("")}</table></div>
+  <div class="card tw"><b>Todos los dúos</b><table style="margin-top:6px;min-width:360px"><tr><th>Dúo</th><th>V–D</th><th>% Vic.</th></tr>
+  ${duos.length?duos.map(d=>`<tr><td><b>${d.k.split(" y ").map(esc).join(" y ")}</b></td><td>${d.w}–${d.l}</td><td>${Math.round(d.w/d.g*100)}%</td></tr>`).join(""):`<tr><td colspan="3" class="note">Aún no hay partidos en dúo.</td></tr>`}</table></div>
+  <p class="note">Vasos: cada victoria cuenta 10; cada derrota cuenta los vasos que alcanzaste a tirar (10 − los que le quedaban al ganador). En dúo, cada integrante suma los vasos de su equipo.</p>`;
+}
+
 function render(){
-  $("#tabs").innerHTML=[["rk","Ranking"],["reg","Registrar partido"],["how","Cómo funciona"]].map(([k,l])=>`<button class="${tab===k?"on":""}" data-t="${k}">${l}</button>`).join("");
-  const rows=calc(),ch=rows.find(p=>p.r>=1400);
+  $("#tabs").innerHTML=[["rk","Ranking"],["st","Estadísticas"],["reg","Registrar partido"],["how","Cómo funciona"]].map(([k,l])=>`<button class="${tab===k?"on":""}" data-t="${k}">${l}</button>`).join("");
+  const rows=calc(),ch=rows.find(p=>p.r>=1400),sm=Object.fromEntries(stats().list.map(x=>[x.n,x]));
   let h="";
   if(tab==="rk"){
     h=`<div class="card" style="text-align:center;border-color:#a855f7">${ch?`<div style="font-size:30px">👑</div><b>Gran Campeón del Birpo</b><div style="font:800 26px Impact,system-ui">${esc(ch.n)}</div><div class="note">${Math.round(ch.r)} Elo</div>`:`<b>👑 Trono vacío</b><div class="note">El primero en llegar a 1400 Elo (Maestro) será el Gran Campeón del Birpo. Solo hay uno: el Maestro con más Elo.</div>`}</div><div class="ladder">${T.map(t=>`<span class="chip" style="background:${t[2]}">${t[0]} ${t[3]}</span>`).join("")}</div>
     <div class="card tw"><table><tr><th>#</th><th>Jugador</th><th>Elo</th><th>V–D</th><th>% Vic.</th><th>Racha</th><th>Último</th></tr>
     ${rows.map((p,i)=>{const t=tierOf(p.r),g=p.w+p.l;return `<tr class="row" data-p="${esc(p.n)}"><td class="rk">${i+1}</td>
-    <td><b>${esc(p.n)}${ch&&ch.n===p.n?" 👑":""}</b><br><span class="chip" style="background:${t[2]}">${ch&&ch.n===p.n?"Gran Campeón del Birpo":t[0]}</span></td>
+    <td><b>${esc(p.n)}${ch&&ch.n===p.n?" 👑":""}</b><br><span class="chip" style="background:${t[2]}">${ch&&ch.n===p.n?"Gran Campeón del Birpo":t[0]}</span>${sm[p.n]&&sm[p.n].mo?` <span class="chip" style="background:#f59e0b">🎒 Mochilazo</span>`:""}</td>
     <td class="elo">${Math.round(p.r)}</td><td>${p.w}–${p.l}</td><td>${g?Math.round(p.w/g*100)+"%":"—"}</td>
     <td class="${p.st>0?"up":p.st<0?"dn":""}">${p.st>0?"🔥 "+p.st+"V":p.st<0?p.st*-1+"D":"—"}</td>
     <td class="${p.last>0?"up":"dn"}">${g?(p.last>0?"+":"")+p.last.toFixed(1):"—"}</td></tr>`}).join("")}</table></div>
@@ -145,6 +194,8 @@ function render(){
     <div class="card"><b>Agregar jugador nuevo</b><div class="f" style="margin-top:8px"><div><label>Nombre</label><input id="np" maxlength="20"></div><div><button class="btn" id="addp">Agregar (empieza en 1000)</button></div></div></div>
     ${db?"":`<p class="note">Modo local: los datos se guardan solo en este navegador.</p>`}
     ${(()=>{const d=localData();return db&&d.m.length+d.p.length?`<div class="card"><b>Datos guardados solo en este dispositivo</b><p class="note">Hay ${d.m.length} partidos y ${d.p.length} jugadores en este navegador. Súbelos para que todos los vean.</p><button class="btn" id="up">Subir a la nube</button></div>`:""})()}`;
+  }else if(tab==="st"){
+    h=statsView();
   }else{
     h=`<div class="card"><b>1. Punto de partida</b><p>Cada quien empieza en el rating de su nivel actual: ${T.slice(0,6).map((t,i)=>`${t[0]} ${SEED[i]}`).join(" · ")}. Los jugadores nuevos empiezan en 1000.</p>
     <b>2. Probabilidad esperada</b><p><code>E = 1 / (1 + 10^((Elo rival − Elo tuyo) / 400))</code><br>Si eres Platino y juegas contra Bronce, se espera que ganes casi siempre.</p>
@@ -153,6 +204,7 @@ function render(){
     <b>5. Rangos dinámicos</b><p>El nivel (Bronce a Maestro) se calcula con tu Elo actual, así que se sube y se baja de nivel jugando.</p>
     <b>6. Gran Campeón del Birpo 👑</b><p>Desde 1400 Elo eres Maestro. Solo uno lleva el título de Gran Campeón: el Maestro con más Elo. Si alguien lo supera, la corona cambia de manos.</p>
     <b>7. Partidos en dúo</b><p>El rating de cada dúo es el promedio del Elo de sus dos integrantes. Se calcula la probabilidad esperada entre los dos dúos y el cambio de puntos se aplica completo a cada integrante. El Elo es uno solo por jugador, sea en 1 vs 1 o en dúo.</p>
+    <b>8. Estadísticas y etiquetas</b><p><b>Mejor dúo:</b> el compañero con el que más has ganado. <b>Némesis:</b> el rival contra el que más has perdido. <b>Vasos:</b> 10 por victoria, y en derrota los que alcanzaste a tirar. <b>🎒 Mochilazo:</b> ganas con un compañero al menos ${MIN_MW} veces (y más de las que pierdes), pero cuando lo enfrentas pierdes más de lo que ganas.</p>
     <div class="ladder">${T.map(t=>`<span class="chip" style="background:${t[2]}">${t[0]} ${t[3]}</span>`).join("")}</div>
     <p class="note">Todo se recalcula desde el historial de partidos: si borras uno mal registrado, el ranking se corrige solo.</p></div>`;
   }
